@@ -29,6 +29,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Button
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Card
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -46,8 +47,6 @@ import com.example.bms.BmsConfig
 import com.example.bms.BmsMonitorService
 import com.example.bms.BmsMonitorState
 import com.example.bms.BmsPrefs
-import com.example.core.ui.components.TsCard
-import com.example.core.ui.theme.TurboSendTheme
 
 class MainActivity : ComponentActivity() {
 
@@ -66,7 +65,7 @@ class MainActivity : ComponentActivity() {
             }
         }
         setContent {
-            TurboSendTheme {
+            MaterialTheme {
                 BmsMonitorAppScreen()
             }
         }
@@ -185,7 +184,7 @@ private fun MonitorTab(
         modifier = Modifier.verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        TsCard {
+        Card(modifier = Modifier.fillMaxWidth()) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -203,11 +202,11 @@ private fun MonitorTab(
             Text("Last checked: $lastCheckedIst", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.height(12.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                TsCard(modifier = Modifier.weight(1f)) {
+                Card(modifier = Modifier.weight(1f)) {
                     Text("Checks", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text(checkCount.toString(), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                 }
-                TsCard(modifier = Modifier.weight(1f)) {
+                Card(modifier = Modifier.weight(1f)) {
                     Text("Interval", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text("${config.intervalSec}s", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                 }
@@ -291,13 +290,13 @@ private fun ConfigTab(
 @Composable
 private fun LogsTab(logs: List<String>) {
     if (logs.isEmpty()) {
-        TsCard {
+        Card(modifier = Modifier.fillMaxWidth()) {
             Text("No checks yet. Tap Start Background Monitor or Check Now.", style = MaterialTheme.typography.bodyMedium)
         }
     } else {
         LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             items(logs) { line ->
-                TsCard {
+                Card(modifier = Modifier.fillMaxWidth()) {
                     Text(line, style = MaterialTheme.typography.bodySmall)
                 }
             }
