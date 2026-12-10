@@ -118,7 +118,7 @@ class BmsMonitorService : Service() {
         }
     }
 
-    private fun runSingleCheck(): Long {
+    private suspend fun runSingleCheck(): Long {
         val cfg = BmsPrefs.load(this)
         try {
             val apiUrl =
@@ -144,9 +144,20 @@ class BmsMonitorService : Service() {
                 ?.bufferedReader()?.readText().orEmpty()
             conn.disconnect()
 
-            if (code == 403 || code == 429) {
-                BmsMonitorState.recordFailure("HTTP $code (blocked/rate-limited)")
-                updateStatusNotification("Blocked (HTTP $code) • backing off")
+            var finalBody = body
+            if (code == 403) {
+                BmsMonitorState.addLog("HTTP 403, trying WebView fallback...")
+                val wv = WebViewFetcher.fetch(this, cfg)
+                if (wv != null && !wv.startsWith("HTTP_") && !wv.startsWith("ERR_")) {
+                    finalBody = wv
+                } else {
+                    BmsMonitorState.recordFailure("HTTP 403 (WebView: ${wv ?: "timeout"})")
+                    updateStatusNotification("Blocked (HTTP 403) • backing off")
+                    return 120_000L
+                }
+            } else if (code == 429) {
+                BmsMonitorState.recordFailure("HTTP 429 (rate-limited)")
+                updateStatusNotification("Rate-limited • backing off")
                 return 120_000L
             }
             if (code !in 200..299) {
@@ -155,7 +166,7 @@ class BmsMonitorService : Service() {
                 return 0L
             }
 
-            val matchedShows = parseMatchingShows(body, cfg.keywordsList())
+            val matchedShows = parseMatchingShows(finalBody, cfg.keywordsList())
             BmsMonitorState.recordSuccess(matchedShows)
 
             if (matchedShows.isNotEmpty()) {
