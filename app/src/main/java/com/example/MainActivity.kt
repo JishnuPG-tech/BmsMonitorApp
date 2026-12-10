@@ -30,14 +30,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Error
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -277,7 +277,7 @@ private fun HomeTab(
             shape = RoundedCornerShape(16.dp),
             colors = ButtonDefaults.buttonColors(containerColor = if (isRunning) SurfaceColor else PrimaryRed),
         ) {
-            Icon(if (isRunning) Icons.Default.Stop else Icons.Default.PlayArrow, contentDescription = null)
+            Icon(if (isRunning) Icons.Default.Close else Icons.Default.PlayArrow, contentDescription = null)
             Spacer(Modifier.size(8.dp))
             Text(if (isRunning) "Stop watching" else "Start watching", fontWeight = FontWeight.Bold)
         }
@@ -415,7 +415,7 @@ private fun ActivityTab(logs: List<String>, onCopy: () -> Unit) {
                     Card(shape = RoundedCornerShape(12.dp), colors = CardDefaults.cardColors(containerColor = SurfaceColor), modifier = Modifier.fillMaxWidth()) {
                         Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             Icon(
-                                imageVector = if (isErr) Icons.Default.Error else Icons.Default.CheckCircle,
+                                imageVector = if (isErr) Icons.Default.Warning else Icons.Default.CheckCircle,
                                 contentDescription = null,
                                 tint = if (isErr) PrimaryRed else if (isFound) FoundGreen else TextMuted,
                                 modifier = Modifier.size(18.dp),
