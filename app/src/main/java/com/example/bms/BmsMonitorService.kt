@@ -7,6 +7,7 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.media.RingtoneManager
 import android.net.Uri
 import android.os.Build
 import android.os.IBinder
@@ -21,27 +22,30 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import org.json.JSONObject
 import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import kotlin.random.Random
 
 class BmsMonitorService : Service() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var monitorJob: Job? = null
     private var wakeLock: PowerManager.WakeLock? = null
-    private var alerted = false
 
     companion object {
         const val ACTION_START = "com.example.bms.START"
         const val ACTION_STOP = "com.example.bms.STOP"
         const val ACTION_CHECK_NOW = "com.example.bms.CHECK_NOW"
+        const val ACTION_TEST_ALERT = "com.example.bms.TEST_ALERT"
 
         private const val CH_STATUS = "bms_status_channel"
         private const val CH_ALERT = "bms_alert_channel"
         private const val NOTIF_STATUS_ID = 1001
         private const val NOTIF_ALERT_ID = 1002
+        private const val SEEN_PREFS = "bms_seen_shows"
     }
 
     override fun onCreate() {
@@ -52,6 +56,9 @@ class BmsMonitorService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val cfg = BmsPrefs.load(this)
+        startForeground(NOTIF_STATUS_ID, buildStatusNotification("Watching ${cfg.movieName}"))
+
         when (intent?.action) {
             ACTION_STOP -> {
                 stopMonitoring()
@@ -59,7 +66,22 @@ class BmsMonitorService : Service() {
                 return START_NOT_STICKY
             }
             ACTION_CHECK_NOW -> {
-                scope.launch { runSingleCheck() }
+                scope.launch {
+                    runSingleCheck()
+                    if (monitorJob?.isActive != true) {
+                        stopSelf()
+                    }
+                }
+            }
+            ACTION_TEST_ALERT -> {
+                scope.launch {
+                    sendAlertNotification(cfg, listOf("Test Show 07:30 PM"))
+                    sendTelegram(cfg, listOf("Test Show 07:30 PM"), isTest = true)
+                    sendNtfy(cfg, listOf("Test Show 07:30 PM"), isTest = true)
+                    if (monitorJob?.isActive != true) {
+                        stopSelf()
+                    }
+                }
             }
             else -> {
                 startMonitoring()
@@ -70,34 +92,33 @@ class BmsMonitorService : Service() {
 
     private fun startMonitoring() {
         val cfg = BmsPrefs.load(this)
-        startForeground(NOTIF_STATUS_ID, buildStatusNotification("Watching ${cfg.movieName} @ ${cfg.theatreKeywords}"))
         if (wakeLock?.isHeld == false) {
-            wakeLock?.acquire(10 * 60 * 60 * 1000L)
+            wakeLock?.acquire(12 * 60 * 60 * 1000L)
         }
-        BmsMonitorState.setRunning(true)
+        BmsMonitorState.setWatching()
         BmsMonitorState.addLog("Monitor started (${cfg.eventCode}, ${cfg.citySlug}/${cfg.regionCode})")
-        alerted = false
 
         monitorJob?.cancel()
         monitorJob = scope.launch {
             while (isActive) {
-                runSingleCheck()
-                val intervalMs = BmsPrefs.load(this@BmsMonitorService).intervalSec * 1000L
-                delay(intervalMs)
+                val backoffMs = runSingleCheck()
+                val baseMs = BmsPrefs.load(this@BmsMonitorService).intervalSec * 1000L
+                val jitter = Random.nextLong(-5000L, 10000L)
+                delay((baseMs + jitter + backoffMs).coerceAtLeast(30000L))
             }
         }
     }
 
     private fun stopMonitoring() {
         monitorJob?.cancel()
-        BmsMonitorState.setRunning(false)
+        BmsMonitorState.setStopped()
         BmsMonitorState.addLog("Monitor stopped")
         if (wakeLock?.isHeld == true) {
             wakeLock?.release()
         }
     }
 
-    private fun runSingleCheck() {
+    private fun runSingleCheck(): Long {
         val cfg = BmsPrefs.load(this)
         try {
             val apiUrl =
@@ -123,41 +144,98 @@ class BmsMonitorService : Service() {
                 ?.bufferedReader()?.readText().orEmpty()
             conn.disconnect()
 
+            if (code == 403 || code == 429) {
+                BmsMonitorState.recordFailure("HTTP $code (blocked/rate-limited)")
+                updateStatusNotification("Blocked (HTTP $code) • backing off")
+                return 120_000L
+            }
             if (code !in 200..299) {
-                BmsMonitorState.recordCheck(false, "HTTP $code")
-                updateStatusNotification("Last check: HTTP $code (${BmsMonitorState.nowIst()})")
-                return
+                BmsMonitorState.recordFailure("HTTP $code")
+                updateStatusNotification("Error HTTP $code • ${BmsMonitorState.nowIst()}")
+                return 0L
             }
 
-            val lower = body.lowercase()
-            val keywords = cfg.keywordsList()
-            val matched = keywords.isNotEmpty() && keywords.all { lower.contains(it) }
+            val matchedShows = parseMatchingShows(body, cfg.keywordsList())
+            BmsMonitorState.recordSuccess(matchedShows)
 
-            if (matched) {
-                BmsMonitorState.recordCheck(true, "TICKETS OPEN at ${cfg.theatreKeywords}!")
-                updateStatusNotification("TICKETS OPEN! Tap to book.")
-                if (!alerted) {
-                    alerted = true
-                    sendAlertNotification(cfg)
-                    sendTelegram(cfg)
-                    sendNtfy(cfg)
+            if (matchedShows.isNotEmpty()) {
+                updateStatusNotification("Shows OPEN (${matchedShows.size})! Tap to book.")
+                val newShows = filterUnseenShows(matchedShows)
+                if (newShows.isNotEmpty()) {
+                    markShowsSeen(newShows)
+                    sendAlertNotification(cfg, newShows)
+                    sendTelegram(cfg, newShows, isTest = false)
+                    sendNtfy(cfg, newShows, isTest = false)
                 }
             } else {
-                BmsMonitorState.recordCheck(false, "Not open yet")
-                updateStatusNotification("Not open yet • ${BmsMonitorState.nowIst()}")
+                updateStatusNotification("No shows yet • ${BmsMonitorState.nowIst()}")
             }
+            return 0L
         } catch (e: Exception) {
-            BmsMonitorState.recordCheck(false, "Error: ${e.message ?: "Network error"}")
+            BmsMonitorState.recordFailure(e.message ?: "Network error")
+            return 0L
         }
     }
 
-    private fun sendTelegram(cfg: BmsConfig) {
+    private fun parseMatchingShows(jsonText: String, keywords: List<String>): List<String> {
+        if (keywords.isEmpty()) return emptyList()
+        val results = mutableListOf<String>()
+        try {
+            val root = JSONObject(jsonText)
+            val showDetails = root.optJSONArray("ShowDetails") ?: return emptyList()
+            for (i in 0 until showDetails.length()) {
+                val detail = showDetails.optJSONObject(i) ?: continue
+                val venues = detail.optJSONArray("Venues") ?: continue
+                for (j in 0 until venues.length()) {
+                    val venue = venues.optJSONObject(j) ?: continue
+                    val venueName = venue.optString("VenueName", "")
+                    val lowerVenue = venueName.lowercase()
+                    if (keywords.all { lowerVenue.contains(it) }) {
+                        val showTimes = venue.optJSONArray("ShowTimes")
+                        if (showTimes != null && showTimes.length() > 0) {
+                            for (k in 0 until showTimes.length()) {
+                                val st = showTimes.optJSONObject(k) ?: continue
+                                val time = st.optString("ShowTime", st.optString("DispShowTime", "Show"))
+                                val date = st.optString("ShowDateCode", "")
+                                results.add("$venueName • $date $time".trim())
+                            }
+                        } else {
+                            results.add(venueName)
+                        }
+                    }
+                }
+            }
+        } catch (_: Exception) {
+            val lower = jsonText.lowercase()
+            if (keywords.all { lower.contains(it) }) {
+                results.add("Venue matched (check BookMyShow)")
+            }
+        }
+        return results.distinct()
+    }
+
+    private fun filterUnseenShows(shows: List<String>): List<String> {
+        val seen = getSharedPreferences(SEEN_PREFS, Context.MODE_PRIVATE)
+            .getStringSet("seen", emptySet()) ?: emptySet()
+        return shows.filter { it !in seen }
+    }
+
+    private fun markShowsSeen(shows: List<String>) {
+        val prefs = getSharedPreferences(SEEN_PREFS, Context.MODE_PRIVATE)
+        val current = (prefs.getStringSet("seen", emptySet()) ?: emptySet()).toMutableSet()
+        current.addAll(shows)
+        prefs.edit().putStringSet("seen", current).apply()
+    }
+
+    private fun sendTelegram(cfg: BmsConfig, shows: List<String>, isTest: Boolean) {
         if (cfg.botToken.isBlank() || cfg.chatId.isBlank()) return
         try {
+            val header = if (isTest) "🔔 TEST ALERT" else "🎬 TICKETS OPEN!"
             val text =
-                "🎬 TICKETS OPEN!\n" +
+                "$header\n" +
                     "Movie: ${cfg.movieName}\n" +
                     "Theatre: ${cfg.theatreKeywords}\n" +
+                    "Shows: ${shows.take(5).joinToString(", ")}\n" +
                     "Detected: ${BmsMonitorState.nowIst()}\n" +
                     "Book now: ${cfg.bookingUrl()}"
             val url = "https://api.telegram.org/bot${cfg.botToken}/sendMessage"
@@ -172,13 +250,13 @@ class BmsMonitorService : Service() {
             OutputStreamWriter(conn.outputStream).use { it.write(payload) }
             conn.responseCode
             conn.disconnect()
-            BmsMonitorState.addLog("Telegram alert sent!")
+            BmsMonitorState.addLog("Telegram alert sent")
         } catch (e: Exception) {
             BmsMonitorState.addLog("Telegram error: ${e.message}")
         }
     }
 
-    private fun sendNtfy(cfg: BmsConfig) {
+    private fun sendNtfy(cfg: BmsConfig, shows: List<String>, isTest: Boolean) {
         if (cfg.ntfyTopic.isBlank()) return
         try {
             val url = "https://ntfy.sh/${cfg.ntfyTopic}"
@@ -187,34 +265,37 @@ class BmsMonitorService : Service() {
                 doOutput = true
                 connectTimeout = 15000
                 readTimeout = 15000
-                setRequestProperty("Title", "TICKETS OPEN: ${cfg.movieName}")
+                setRequestProperty("Title", if (isTest) "TEST: ${cfg.movieName}" else "TICKETS OPEN: ${cfg.movieName}")
                 setRequestProperty("Priority", "urgent")
                 setRequestProperty("Click", cfg.bookingUrl())
             }
             OutputStreamWriter(conn.outputStream).use {
-                it.write("${cfg.theatreKeywords} opened at ${BmsMonitorState.nowIst()}")
+                it.write("${shows.take(3).joinToString(", ")} (${BmsMonitorState.nowIst()})")
             }
             conn.responseCode
             conn.disconnect()
-            BmsMonitorState.addLog("ntfy alert sent!")
+            BmsMonitorState.addLog("ntfy alert sent")
         } catch (e: Exception) {
             BmsMonitorState.addLog("ntfy error: ${e.message}")
         }
     }
 
-    private fun sendAlertNotification(cfg: BmsConfig) {
+    private fun sendAlertNotification(cfg: BmsConfig, shows: List<String>) {
         val bookIntent = Intent(Intent.ACTION_VIEW, Uri.parse(cfg.bookingUrl())).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK
         }
         val pi = PendingIntent.getActivity(
             this, 0, bookIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
+        val alarmSound = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+            ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
         val notif = NotificationCompat.Builder(this, CH_ALERT)
             .setSmallIcon(android.R.drawable.ic_dialog_info)
-            .setContentTitle("🎬 TICKETS OPEN: ${cfg.movieName}")
-            .setContentText("${cfg.theatreKeywords} • Tap to book now!")
+            .setContentTitle("TICKETS OPEN: ${cfg.movieName}")
+            .setContentText(shows.firstOrNull() ?: cfg.theatreKeywords)
             .setPriority(NotificationCompat.PRIORITY_MAX)
             .setCategory(NotificationCompat.CATEGORY_ALARM)
+            .setSound(alarmSound)
             .setAutoCancel(true)
             .setContentIntent(pi)
             .addAction(android.R.drawable.ic_menu_view, "Book Now", pi)

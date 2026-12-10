@@ -11,16 +11,17 @@ import java.time.format.DateTimeFormatter
 data class BmsConfig(
     val eventCode: String = "ET00439706",
     val movieName: String = "Avengers: Doomsday",
+    val movieSlug: String = "avengers-doomsday",
     val citySlug: String = "palakkad",
     val regionCode: String = "PLKD",
     val theatreKeywords: String = "dreamvue, kadambazhipuram",
-    val intervalSec: Int = 120,
-    val botToken: String = "8813790386:AAGeDVV6TIjvUkV-lY7luPxkgMR8STzurH4",
-    val chatId: String = "1769298522",
+    val intervalSec: Int = 90,
+    val botToken: String = "",
+    val chatId: String = "",
     val ntfyTopic: String = "",
 ) {
     fun bookingUrl(): String =
-        "https://in.bookmyshow.com/movies/$citySlug/avengers-doomsday/$eventCode"
+        "https://in.bookmyshow.com/movies/$citySlug/$movieSlug/$eventCode"
 
     fun keywordsList(): List<String> =
         theatreKeywords.split(",").map { it.trim().lowercase() }.filter { it.isNotEmpty() }
@@ -34,12 +35,13 @@ object BmsPrefs {
         return BmsConfig(
             eventCode = p.getString("eventCode", "ET00439706") ?: "ET00439706",
             movieName = p.getString("movieName", "Avengers: Doomsday") ?: "Avengers: Doomsday",
+            movieSlug = p.getString("movieSlug", "avengers-doomsday") ?: "avengers-doomsday",
             citySlug = p.getString("citySlug", "palakkad") ?: "palakkad",
             regionCode = p.getString("regionCode", "PLKD") ?: "PLKD",
             theatreKeywords = p.getString("theatreKeywords", "dreamvue, kadambazhipuram") ?: "dreamvue, kadambazhipuram",
-            intervalSec = p.getInt("intervalSec", 120).coerceAtLeast(30),
-            botToken = p.getString("botToken", "8813790386:AAGeDVV6TIjvUkV-lY7luPxkgMR8STzurH4") ?: "",
-            chatId = p.getString("chatId", "1769298522") ?: "",
+            intervalSec = p.getInt("intervalSec", 90).coerceIn(30, 1800),
+            botToken = p.getString("botToken", "") ?: "",
+            chatId = p.getString("chatId", "") ?: "",
             ntfyTopic = p.getString("ntfyTopic", "") ?: "",
         )
     }
@@ -48,10 +50,11 @@ object BmsPrefs {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .putString("eventCode", cfg.eventCode.trim())
             .putString("movieName", cfg.movieName.trim())
+            .putString("movieSlug", cfg.movieSlug.trim().lowercase())
             .putString("citySlug", cfg.citySlug.trim().lowercase())
             .putString("regionCode", cfg.regionCode.trim().uppercase())
             .putString("theatreKeywords", cfg.theatreKeywords.trim())
-            .putInt("intervalSec", cfg.intervalSec.coerceAtLeast(30))
+            .putInt("intervalSec", cfg.intervalSec.coerceIn(30, 1800))
             .putString("botToken", cfg.botToken.trim())
             .putString("chatId", cfg.chatId.trim())
             .putString("ntfyTopic", cfg.ntfyTopic.trim())
@@ -59,37 +62,69 @@ object BmsPrefs {
     }
 }
 
+enum class MonitorHealth { STOPPED, WATCHING, FOUND, FAILING }
+
 data class MonitorUiState(
-    val isRunning: Boolean = false,
-    val isOpen: Boolean = false,
+    val health: MonitorHealth = MonitorHealth.STOPPED,
     val lastCheckedIst: String = "Never",
-    val lastStatus: String = "Idle",
+    val lastStatus: String = "Not watching",
     val checkCount: Int = 0,
+    val consecutiveFailures: Int = 0,
+    val foundShows: List<String> = emptyList(),
     val logs: List<String> = emptyList(),
 )
 
 object BmsMonitorState {
     private val istZone = ZoneId.of("Asia/Kolkata")
-    private val fmt = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss IST")
+    private val fmt = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss 'IST'")
 
     private val _state = MutableStateFlow(MonitorUiState())
     val state: StateFlow<MonitorUiState> = _state.asStateFlow()
 
     fun nowIst(): String = ZonedDateTime.now(istZone).format(fmt)
 
-    fun setRunning(running: Boolean) {
-        _state.value = _state.value.copy(isRunning = running)
+    fun setStopped() {
+        _state.value = _state.value.copy(
+            health = MonitorHealth.STOPPED,
+            lastStatus = "Not watching",
+        )
     }
 
-    fun recordCheck(open: Boolean, status: String) {
-        val ts = nowIst()
-        val entry = "[$ts] $status"
-        val updatedLogs = (listOf(entry) + _state.value.logs).take(60)
+    fun setWatching() {
         _state.value = _state.value.copy(
-            isOpen = open,
+            health = MonitorHealth.WATCHING,
+            lastStatus = "No shows yet",
+        )
+    }
+
+    fun recordSuccess(shows: List<String>) {
+        val ts = nowIst()
+        val isOpen = shows.isNotEmpty()
+        val status = if (isOpen) "Shows are open (${shows.size})" else "No shows yet"
+        val updatedLogs = (listOf("[$ts] $status") + _state.value.logs).take(60)
+        _state.value = _state.value.copy(
+            health = if (isOpen) MonitorHealth.FOUND else MonitorHealth.WATCHING,
             lastCheckedIst = ts,
             lastStatus = status,
             checkCount = _state.value.checkCount + 1,
+            consecutiveFailures = 0,
+            foundShows = shows,
+            logs = updatedLogs,
+        )
+    }
+
+    fun recordFailure(reason: String) {
+        val ts = nowIst()
+        val fails = _state.value.consecutiveFailures + 1
+        val health = if (fails >= 3) MonitorHealth.FAILING else _state.value.health
+        val status = if (fails >= 3) "Cannot reach BookMyShow ($reason)" else reason
+        val updatedLogs = (listOf("[$ts] ERROR: $reason") + _state.value.logs).take(60)
+        _state.value = _state.value.copy(
+            health = health,
+            lastCheckedIst = ts,
+            lastStatus = status,
+            checkCount = _state.value.checkCount + 1,
+            consecutiveFailures = fails,
             logs = updatedLogs,
         )
     }
