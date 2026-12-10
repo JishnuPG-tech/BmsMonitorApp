@@ -27,6 +27,8 @@ import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Button
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -45,10 +47,6 @@ import com.example.bms.BmsMonitorService
 import com.example.bms.BmsMonitorState
 import com.example.bms.BmsPrefs
 import com.example.core.ui.components.TsCard
-import com.example.core.ui.components.TsPrimaryButton
-import com.example.core.ui.components.TsSecondaryButton
-import com.example.core.ui.components.TsStatusPill
-import com.example.core.ui.theme.TsSemanticColors
 import com.example.core.ui.theme.TurboSendTheme
 
 class MainActivity : ComponentActivity() {
@@ -193,9 +191,11 @@ private fun MonitorTab(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Text("Live Status", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                TsStatusPill(
+                Text(
                     text = if (isOpen) "OPEN" else if (isRunning) "ACTIVE" else "STOPPED",
-                    color = if (isOpen) TsSemanticColors.Success else if (isRunning) TsSemanticColors.Info else TsSemanticColors.Warning,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = if (isOpen) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary,
                 )
             }
             Spacer(Modifier.height(10.dp))
@@ -215,30 +215,26 @@ private fun MonitorTab(
         }
 
         if (isRunning) {
-            TsSecondaryButton(
-                text = "Stop Monitor",
+            OutlinedButton(
                 onClick = onStop,
                 modifier = Modifier.fillMaxWidth(),
-            )
+            ) { Text("Stop Monitor") }
         } else {
-            TsPrimaryButton(
-                text = "Start Background Monitor",
+            Button(
                 onClick = onStart,
                 modifier = Modifier.fillMaxWidth(),
-            )
+            ) { Text("Start Background Monitor") }
         }
 
-        TsSecondaryButton(
-            text = "Check Now",
+        OutlinedButton(
             onClick = onCheckNow,
             modifier = Modifier.fillMaxWidth(),
-        )
+        ) { Text("Check Now") }
 
-        TsPrimaryButton(
-            text = "Open BookMyShow (Manual Checkout)",
+        Button(
             onClick = onOpenBms,
             modifier = Modifier.fillMaxWidth(),
-        )
+        ) { Text("Open BookMyShow (Manual Checkout)") }
     }
 }
 
@@ -271,8 +267,7 @@ private fun ConfigTab(
         OutlinedTextField(value = chatId, onValueChange = { chatId = it }, label = { Text("Telegram Chat ID") }, modifier = Modifier.fillMaxWidth())
         OutlinedTextField(value = ntfyTopic, onValueChange = { ntfyTopic = it }, label = { Text("ntfy Topic (optional)") }, modifier = Modifier.fillMaxWidth())
 
-        TsPrimaryButton(
-            text = "Save Configuration",
+        Button(
             onClick = {
                 onSave(
                     BmsConfig(
@@ -289,7 +284,7 @@ private fun ConfigTab(
                 )
             },
             modifier = Modifier.fillMaxWidth(),
-        )
+        ) { Text("Save Configuration") }
     }
 }
 
