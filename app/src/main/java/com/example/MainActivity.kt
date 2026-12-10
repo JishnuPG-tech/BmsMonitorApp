@@ -45,7 +45,6 @@ import com.example.bms.BmsMonitorService
 import com.example.bms.BmsMonitorState
 import com.example.bms.BmsPrefs
 import com.example.core.ui.components.TsCard
-import com.example.core.ui.components.TsMetricTile
 import com.example.core.ui.components.TsPrimaryButton
 import com.example.core.ui.components.TsSecondaryButton
 import com.example.core.ui.components.TsStatusPill
@@ -204,16 +203,14 @@ private fun MonitorTab(
             Text("Last checked: $lastCheckedIst", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.height(12.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                TsMetricTile(
-                    label = "Checks",
-                    value = checkCount.toString(),
-                    modifier = Modifier.weight(1f),
-                )
-                TsMetricTile(
-                    label = "Interval",
-                    value = "${config.intervalSec}s",
-                    modifier = Modifier.weight(1f),
-                )
+                TsCard(modifier = Modifier.weight(1f)) {
+                    Text("Checks", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(checkCount.toString(), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                }
+                TsCard(modifier = Modifier.weight(1f)) {
+                    Text("Interval", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("${config.intervalSec}s", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                }
             }
         }
 
