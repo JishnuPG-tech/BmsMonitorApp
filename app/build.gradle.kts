@@ -14,7 +14,7 @@ android {
   compileSdk { version = release(36) { minorApiLevel = 1 } }
 
   defaultConfig {
-    applicationId = "com.aistudio.turbosendcombined.vktmrx"
+    applicationId = "com.jishnupg.bmsmonitor"
     minSdk = 26
     targetSdk = 36
     versionCode = 2
