@@ -1,3 +1,4 @@
 <resources>
     <string name="app_name">BMS Monitor</string>
+    <string name="pick_n_selected">%d selected</string>
 </resources>
